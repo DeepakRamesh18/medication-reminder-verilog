@@ -88,6 +88,42 @@ Swap in `med_alarm_tb.v` or `med_example_tb.v` to run the others.
   tick input.
 - A dose taken or missed on the exact tick the day wraps is counted in neither day.
 
+## Why the code is written this way
+
+Each block in the code has a comment banner with `WHAT` and `WHY`. The main reasons, so they
+are easy to remember when you open the code again:
+
+- **There is one shared day clock.** The box has one clock, so every slot compares against the
+  same `counter`. It is the only block with no loop. It wraps at `DAY_COUNT - 1` because 0 to
+  `DAY_COUNT - 1` is exactly `DAY_COUNT` values.
+- **`sched` is one 132-bit input.** Ports cannot be arrays, so slot `i`'s time `k` is the slice
+  `sched[(i*3 + k)*11 +: 11]`. An unused time should be set to `11'h7FF` so it never matches.
+- **`dose_due` is combinational.** It is a live fact about right now, and the match goes away by
+  itself when the counter moves on. The loop sits in `always @(*)` because each slot reads a
+  different slice of `sched`.
+- **`due_edge = dose_due & ~dose_due_prev`.** `dose_due` stays 1 for a whole time unit, and
+  reacting to the level could dispense twice. "Now 1 and was 0" is the one tick it turned on.
+  The bitwise operators work on the 4-bit buses, so no loop is needed.
+- **Each slot has its own timer.** The four FSMs run independently. Inside a slot, one timer
+  serves every timeout because only one of its states is active at a time. It restarts whenever
+  that slot's state is about to change.
+- **The loop sits inside the `always` block and wraps the whole `case`.** It is the same FSM as
+  version 1, written once and run for each slot. State names are constants and are never indexed.
+- **`TAKEN` and `MISSED` are one-tick pass-throughs.** That is what makes `taken` and `missed`
+  one-tick pulses.
+- **`RETRACT` follows a missed dose.** It pulls the pill back so the tray is empty before the
+  next dose.
+- **The alarm levels do not change the FSM.** The timer only restarts when the state changes, so
+  inside `WAIT_TAKEN` it measures how long the slot has been waiting. The beep, loud and notify
+  levels are comparisons on it. `buzzer` stays 1 for the whole wait.
+- **`wait_count` adds `buzzer[i]`, not "is slot `i` in `WAIT_TAKEN`".** `WAIT_TAKEN` is a state
+  constant (one fixed number), and constants never get an index. `buzzer[i]` is already 1
+  exactly in that state.
+- **`taken_today` and `missed_today` are clocked and add the sum of four bits.** They must
+  remember between ticks, and up to four slots can pulse on the same tick. They clear at
+  `DAY_COUNT - 1`. A dose on the exact wrap tick is counted in neither day, which is a known
+  trade-off (see Known limitations).
+
 ## What this project demonstrates
 
 - FSM design for a real-world control problem, including timeout and fault paths
